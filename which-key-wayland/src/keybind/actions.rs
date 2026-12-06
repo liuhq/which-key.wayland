@@ -32,10 +32,15 @@ impl Action {
         let args: Vec<_> = node
             .entries()
             .iter()
+            .filter(|e| e.name().is_none())
             .filter_map(|e| e.value().as_string().map(String::from))
             .collect();
 
-        match node.name().value() {
+        let action_name = node.name().value();
+
+        log::debug!("Parsing `{action_name}` action with positional arguments {args:?}");
+
+        match action_name {
             "spawn" => {
                 let mut args = args.into_iter();
                 let Some(program) = args.next() else {
@@ -53,7 +58,17 @@ impl Action {
                 Ok(Self::SpawnDirect(SpawnDirect::new(program, args)))
             }
             "sh" => {
-                let shell = String::from("sh");
+                let shell = node
+                    .get("shell")
+                    .and_then(|s| match s.as_string() {
+                        Some(s) => Some(s),
+                        None => {
+                            log::error!("`sh` action expects a string for `shell`, got {s}. Falling back to `sh`",);
+                            None
+                        }
+                    })
+                    .unwrap_or("sh")
+                    .to_string();
                 let command = args.into_iter().collect();
                 Ok(Self::Sh(Sh::new(shell, command)))
             }
@@ -421,6 +436,28 @@ mod tests {
             }
             _ => panic!("Expected Sh action"),
         }
+    }
+
+    #[test]
+    fn parse_sh_explicit_shell_preserves_path() {
+        let node = first_node(r#"sh shell="/opt/My Tools/bin/bash" "echo hello""#);
+        let Action::Sh(action) = Action::parse(&node).unwrap() else {
+            panic!("expected a sh action");
+        };
+
+        assert_eq!(action.shell(), "/opt/My Tools/bin/bash");
+        assert_eq!(action.command(), "echo hello");
+    }
+
+    #[test]
+    fn parse_sh_invalid_shell_falls_back_to_sh() {
+        let node = first_node(r#"sh shell=123 "echo hello""#);
+        let Action::Sh(action) = Action::parse(&node).unwrap() else {
+            panic!("expected a sh action");
+        };
+
+        assert_eq!(action.shell(), "sh");
+        assert_eq!(action.command(), "echo hello");
     }
 
     #[test]

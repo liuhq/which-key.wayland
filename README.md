@@ -215,15 +215,24 @@ Key binding configuration. Supports single keys (`a`, `F1`, `Delete`, etc.) and 
 |--------------------------------------------|------------------------------------------------------------------------|
 | `spawn "program" "arg1" "arg2" ...`        | Launch a program as a transient user service via `systemd-run --user`. |
 | `spawn-direct "program" "arg1" "arg2" ...` | Launch a program directly as a child process.                          |
-| `sh "shell command"`                       | Execute a shell command via `sh -c`.                                   |
+| `sh "shell command"`                       | Execute a command through a shell.                                     |
 
 `spawn` requires `systemd-run` from systemd 254 or newer and a running systemd user manager.
 Applications launched by `spawn` use the user manager's environment.
 
+The `sh` action runs the command with the selected shell's `-c` option. Set the optional `shell` string property to an
+executable name on `PATH` or a path to the executable. If you omit `shell`, the action uses `sh`. A non-string value
+also falls back to `sh`.
+
+```kdl
+sh shell="bash" "foot --hold niri msg layers"
+```
+
 ### Hot Reload
 
 The daemon watches the configuration file's directory with inotify and immediately reloads completed writes and atomic
-file replacements. If inotify cannot be initialized, it falls back to checking the file's mtime before showing the panel.
+file replacements. If inotify cannot be initialized, it falls back to checking the file's mtime before showing the
+panel.
 
 You can also force a reload of the configuration without showing the panel:
 
@@ -254,12 +263,12 @@ The program communicates over the D-Bus session bus:
 - **Interface name:** `com.hrtius.WhichKey`
 - **Object path:** `/com/hrtius/WhichKey`
 
-| Method    | Description                                      |
-|-----------|--------------------------------------------------|
-| `Show`    | toggle panel visibility                          |
+| Method    | Description                                        |
+|-----------|----------------------------------------------------|
+| `Show`    | toggle panel visibility                            |
 | `ShowKey` | toggle the panel with a first-level group selected |
-| `Reload`  | reload configuration                             |
-| `Quit`    | quit the daemon                                  |
+| `Reload`  | reload configuration                               |
+| `Quit`    | quit the daemon                                    |
 
 ## License
 
