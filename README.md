@@ -211,10 +211,14 @@ Key binding configuration. Supports single keys (`a`, `F1`, `Delete`, etc.) and 
 
 ##### Action Types
 
-| Action                              | Description                         |
-|-------------------------------------|-------------------------------------|
-| `spawn "program" "arg1" "arg2" ...` | Launch a program                    |
-| `sh "shell command"`                | Execute a shell command via `sh -c` |
+| Action                                     | Description                                                            |
+|--------------------------------------------|------------------------------------------------------------------------|
+| `spawn "program" "arg1" "arg2" ...`        | Launch a program as a transient user service via `systemd-run --user`. |
+| `spawn-direct "program" "arg1" "arg2" ...` | Launch a program directly as a child process.                          |
+| `sh "shell command"`                       | Execute a shell command via `sh -c`.                                   |
+
+`spawn` requires `systemd-run` from systemd 254 or newer and a running systemd user manager.
+Applications launched by `spawn` use the user manager's environment.
 
 ### Hot Reload
 
