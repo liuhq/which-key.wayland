@@ -32,10 +32,15 @@ impl Action {
         let args: Vec<_> = node
             .entries()
             .iter()
+            .filter(|e| e.name().is_none())
             .filter_map(|e| e.value().as_string().map(String::from))
             .collect();
 
-        match node.name().value() {
+        let action_name = node.name().value();
+
+        log::debug!("Parsing `{action_name}` action with positional arguments {args:?}");
+
+        match action_name {
             "spawn" => {
                 let mut args = args.into_iter();
                 let Some(program) = args.next() else {
@@ -53,7 +58,17 @@ impl Action {
                 Ok(Self::SpawnDirect(SpawnDirect::new(program, args)))
             }
             "sh" => {
-                let shell = String::from("sh");
+                let shell = node
+                    .get("shell")
+                    .and_then(|s| match s.as_string() {
+                        Some(s) => Some(s),
+                        None => {
+                            log::error!("`sh` action expects a string for `shell`, got {s}. Falling back to `sh`",);
+                            None
+                        }
+                    })
+                    .unwrap_or("sh")
+                    .to_string();
                 let command = args.into_iter().collect();
                 Ok(Self::Sh(Sh::new(shell, command)))
             }
