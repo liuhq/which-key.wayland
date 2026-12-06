@@ -439,6 +439,28 @@ mod tests {
     }
 
     #[test]
+    fn parse_sh_explicit_shell_preserves_path() {
+        let node = first_node(r#"sh shell="/opt/My Tools/bin/bash" "echo hello""#);
+        let Action::Sh(action) = Action::parse(&node).unwrap() else {
+            panic!("expected a sh action");
+        };
+
+        assert_eq!(action.shell(), "/opt/My Tools/bin/bash");
+        assert_eq!(action.command(), "echo hello");
+    }
+
+    #[test]
+    fn parse_sh_invalid_shell_falls_back_to_sh() {
+        let node = first_node(r#"sh shell=123 "echo hello""#);
+        let Action::Sh(action) = Action::parse(&node).unwrap() else {
+            panic!("expected a sh action");
+        };
+
+        assert_eq!(action.shell(), "sh");
+        assert_eq!(action.command(), "echo hello");
+    }
+
+    #[test]
     fn parse_sh_multiple_args_joined() {
         let node = first_node("sh \"echo\" \"hello\" \"world\"");
         let action = Action::parse(&node).unwrap();
