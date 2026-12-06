@@ -38,7 +38,7 @@ bind {
     // "N" == "Shift+n"
     N desc="Niri" {
       w desc="Windows" { sh "foot --hold niri msg windows"; }
-      l desc="Layers" { sh "foot --hold niri msg layers"; }
+      l desc="Layers" { sh shell="bash" "foot --hold niri msg layers"; }
       o desc="Outputs" { spawn "foot" "--hold" "niri" "msg" "outputs"; }
     }
   }
