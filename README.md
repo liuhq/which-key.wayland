@@ -231,7 +231,8 @@ sh shell="bash" "foot --hold niri msg layers"
 ### Hot Reload
 
 The daemon watches the configuration file's directory with inotify and immediately reloads completed writes and atomic
-file replacements. If inotify cannot be initialized, it falls back to checking the file's mtime before showing the panel.
+file replacements. If inotify cannot be initialized, it falls back to checking the file's mtime before showing the
+panel.
 
 You can also force a reload of the configuration without showing the panel:
 
@@ -262,12 +263,12 @@ The program communicates over the D-Bus session bus:
 - **Interface name:** `com.hrtius.WhichKey`
 - **Object path:** `/com/hrtius/WhichKey`
 
-| Method    | Description                                      |
-|-----------|--------------------------------------------------|
-| `Show`    | toggle panel visibility                          |
+| Method    | Description                                        |
+|-----------|----------------------------------------------------|
+| `Show`    | toggle panel visibility                            |
 | `ShowKey` | toggle the panel with a first-level group selected |
-| `Reload`  | reload configuration                             |
-| `Quit`    | quit the daemon                                  |
+| `Reload`  | reload configuration                               |
+| `Quit`    | quit the daemon                                    |
 
 ## License
 
