@@ -71,13 +71,27 @@ mod tests {
     }
 
     #[test]
-    fn single_bind_spawn() {
-        let raw = "bind {\n  B desc=\"Open browser\" { spawn \"google-chrome\"; }\n}";
+    fn bind_preserves_launch_action_order() {
+        let raw = r#"
+            bind {
+                B desc="Open browser" {
+                    spawn "google-chrome"
+                    spawn-direct "notify-send" "Browser launched"
+                }
+            }
+        "#;
         let map = parse(raw).unwrap();
         assert_eq!(map.map.len(), 1);
         let key: Key = "B".parse().unwrap();
         let bind = map.map.get(&key).unwrap();
         assert_eq!(bind.desc, "Open browser");
+        let BindKind::Action(actions) = &bind.bind else {
+            panic!("expected an action binding");
+        };
+        assert!(matches!(
+            actions.as_slice(),
+            [Action::Spawn(_), Action::SpawnDirect(_)]
+        ));
     }
 
     #[test]

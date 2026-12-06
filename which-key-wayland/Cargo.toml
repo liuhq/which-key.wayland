@@ -21,3 +21,4 @@ smithay-client-toolkit = "0.20.0"
 xkbcommon = "0.8"
 tiny-skia = "0.12.0"
 zbus = { version = "5", features = ["blocking"] }
+uuid = { version = "1", features = ["v4"] }
