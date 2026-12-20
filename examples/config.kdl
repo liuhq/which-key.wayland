@@ -31,16 +31,19 @@ layout {
 //
 // bind { }
 bind {
-  b desc="Open browser" { spawn "google-chrome" "https://www.google.com"; }
+  Space desc="Open browser" { spawn "google-chrome" "https://www.google.com"; }
   a desc="Apps" {
-    t desc="Terminal" { spawn "foot" "sh"; }
+    t desc="Terminal" { spawn "foot"; }
     Ctrl+c desc="Calculator" { spawn "gnome-calculator"; }
     // "N" == "Shift+n"
-    N desc="Niri" {
-      w desc="Windows" { sh "foot --hold niri msg windows"; }
-      l desc="Layers" { sh shell="bash" "foot --hold niri msg layers"; }
-      o desc="Outputs" { spawn "foot" "--hold" "niri" "msg" "outputs"; }
-    }
+  }
+  // Hide this entry and skip its key binding in the panel.
+  l desc="Niri layers" hide=#true { sh "foot --hold niri msg layers"; }
+  // Open this hidden group with `which-key-wayland show s`.
+  s desc="Dynamic Cast Target" hide=#true {
+    // `hide=#false` is equivalent to omitting `hide`.
+    c desc="Clear Dynamic Cast Target" hide=#false { sh "niri msg action clear-dynamic-cast-target" }
+    f desc="Set Dynamic Cast Window for Focused" { sh "niri msg action set-dynamic-cast-window" }
   }
   // "Ctrl+F" == "Ctrl+Shift+f"
   Ctrl+F desc="File Manager" { spawn "nautilus"; }

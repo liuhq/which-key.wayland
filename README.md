@@ -209,6 +209,24 @@ Key binding configuration. Supports single keys (`a`, `F1`, `Delete`, etc.) and 
   is ignored). Pressing the key enters a sub-binding page. The group description is automatically prefixed with `+` to
   indicate it is a group.
 
+##### Hiding Bindings
+
+Set `hide=#true` on an action or group to hide its entry and skip the binding when matching key presses in the panel.
+Bindings are visible and respond to their keys when `hide` is omitted or set to `#false`.
+
+When the panel is closed, use `which-key-wayland show <key>` to open a hidden first-level group directly. Each child
+binding uses its own `hide` setting.
+
+```kdl
+bind {
+  a desc="Apps" hide=#true {
+    t desc="Terminal" { spawn "foot"; }
+  }
+}
+```
+
+With this configuration, `which-key-wayland show a` opens the Apps group, where `t` launches the terminal.
+
 ##### Action Types
 
 | Action                                     | Description                                                            |
