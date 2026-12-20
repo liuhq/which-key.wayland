@@ -13,6 +13,7 @@ use crate::{
 pub struct Bind {
     pub bind: BindKind,
     pub desc: String,
+    pub hide: Option<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -23,6 +24,10 @@ pub struct KeyBindMap {
 impl KeyBindMap {
     pub fn new(map: BTreeMap<Key, Bind>) -> Self {
         Self { map }
+    }
+
+    pub(crate) fn get_for_keypress(&self, key: &Key) -> Option<&Bind> {
+        self.map.get(key).filter(|bind| bind.hide != Some(true))
     }
 }
 

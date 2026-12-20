@@ -535,7 +535,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::keybind::{Bind, BindKind};
+    use crate::{
+        config::parser::config_parse,
+        keybind::{Bind, BindKind},
+    };
 
     #[test]
     fn first_level_group_accepts_only_groups() {
@@ -548,6 +551,7 @@ mod tests {
             Bind {
                 bind: BindKind::Group(KeyBindMap::default()),
                 desc: "Apps".to_string(),
+                hide: None,
             },
         );
         map.insert(
@@ -555,6 +559,7 @@ mod tests {
             Bind {
                 bind: BindKind::Action(Vec::new()),
                 desc: "Browser".to_string(),
+                hide: None,
             },
         );
         let map = KeyBindMap::new(map);
@@ -563,6 +568,48 @@ mod tests {
         assert!(first_level_group(&map, "b".parse().unwrap()).is_none());
         assert!(first_level_group(&map, missing_key).is_none());
     }
+
+    #[test]
+    fn hidden_groups_can_be_opened_directly_from_config() {
+        let config = config_parse(
+            r#"
+            bind {
+                a { sh "echo visible"; }
+                h hide=#true { sh "echo hidden"; }
+                g hide=#true {
+                    d { sh "echo default"; }
+                    f hide=#false { sh "echo explicit"; }
+                    h hide=#true { sh "echo hidden child"; }
+                }
+            }
+            "#,
+        )
+        .unwrap();
+
+        let root = &config.bind;
+        let group_key: Key = "g".parse().unwrap();
+        let hidden_key: Key = "h".parse().unwrap();
+        let root_page = root.page(None, PageDirection::Forward, 10);
+        assert_eq!(root_page.items.len(), 1);
+        assert_eq!(root_page.items[0].0, &"a".parse::<Key>().unwrap());
+        assert!(root.get_for_keypress(&group_key).is_none());
+        assert!(root.get_for_keypress(&hidden_key).is_none());
+
+        let shown_key = first_level_group(root, group_key).expect("show should find the group");
+        let BindKind::Group(children) = &root.map[&shown_key].bind else {
+            panic!("expected a group binding");
+        };
+        let child_page = children.page(None, PageDirection::Forward, 10);
+        let child_keys: Vec<_> = child_page.items.into_iter().map(|(key, _)| key).collect();
+        let default_key = "d".parse().unwrap();
+        let explicit_key = "f".parse().unwrap();
+
+        assert_eq!(child_keys, [&default_key, &explicit_key]);
+        assert!(children.get_for_keypress(&default_key).is_some());
+        assert!(children.get_for_keypress(&explicit_key).is_some());
+        assert!(children.get_for_keypress(&hidden_key).is_none());
+    }
+
     fn config_with_group() -> Config {
         let child_key: Key = "t".parse().unwrap();
         let group_key: Key = "a".parse().unwrap();
@@ -573,6 +620,7 @@ mod tests {
             Bind {
                 bind: BindKind::Action(Vec::new()),
                 desc: "Terminal".to_string(),
+                hide: None,
             },
         );
         let mut root = BTreeMap::new();
@@ -581,6 +629,7 @@ mod tests {
             Bind {
                 bind: BindKind::Group(KeyBindMap::new(children)),
                 desc: "Apps".to_string(),
+                hide: None,
             },
         );
         root.insert(
@@ -588,6 +637,7 @@ mod tests {
             Bind {
                 bind: BindKind::Action(Vec::new()),
                 desc: "Browser".to_string(),
+                hide: None,
             },
         );
         Config {

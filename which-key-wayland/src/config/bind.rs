@@ -31,6 +31,8 @@ fn parse_binds_<'a, I: IntoIterator<Item = &'a KdlNode>>(nodes: I) -> anyhow::Re
             _ => String::new(),
         };
 
+        let hide = node.get("hide").and_then(|v| v.as_bool());
+
         let children: Vec<_> = node.iter_children().collect();
         let (actions, groups): (Vec<_>, Vec<_>) = children
             .iter()
@@ -47,7 +49,10 @@ fn parse_binds_<'a, I: IntoIterator<Item = &'a KdlNode>>(nodes: I) -> anyhow::Re
             BindKind::Group(parse_binds_(groups)?)
         };
 
-        map.insert(Key::from_str(node.name().value())?, Bind { bind, desc });
+        map.insert(
+            Key::from_str(node.name().value())?,
+            Bind { bind, desc, hide },
+        );
     }
 
     Ok(KeyBindMap::new(map))

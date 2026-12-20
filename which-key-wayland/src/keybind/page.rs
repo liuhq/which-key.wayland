@@ -16,6 +16,7 @@ impl KeyBindMap {
         let (actions, groups): (Vec<_>, Vec<_>) = self
             .map
             .iter()
+            .filter(|(_, b)| b.hide != Some(true))
             .partition(|(_, b)| matches!(b.bind, BindKind::Action(_)));
         actions.into_iter().chain(groups).collect()
     }
@@ -70,6 +71,7 @@ mod tests {
         Bind {
             bind: BindKind::Action(Vec::new()),
             desc: desc.to_string(),
+            hide: None,
         }
     }
 
@@ -77,6 +79,7 @@ mod tests {
         Bind {
             bind: BindKind::Group(KeyBindMap::default()),
             desc: desc.to_string(),
+            hide: None,
         }
     }
 
@@ -178,6 +181,39 @@ mod tests {
             keys,
             vec![&mk_key("B"), &mk_key("D"), &mk_key("A"), &mk_key("C")]
         );
+    }
+
+    #[test]
+    fn hidden_bindings_do_not_take_up_page_slots() {
+        let mut map = mk_map(&["A", "B", "C"]);
+        map.map.get_mut(&mk_key("B")).unwrap().hide = Some(true);
+        map.map.insert(
+            mk_key("D"),
+            Bind {
+                hide: Some(true),
+                ..mk_group("hidden group")
+            },
+        );
+        map.map.insert(
+            mk_key("E"),
+            Bind {
+                hide: Some(false),
+                ..mk_group("visible group")
+            },
+        );
+
+        assert_eq!(map.len(), 3);
+
+        let first = map.page(None, PageDirection::Forward, 2);
+        let last = map.page(Some(1), PageDirection::Forward, 2);
+        let previous = map.page(Some(2), PageDirection::Backward, 2);
+        let first_keys: Vec<_> = first.items.into_iter().map(|(key, _)| key).collect();
+        let last_keys: Vec<_> = last.items.into_iter().map(|(key, _)| key).collect();
+        let previous_keys: Vec<_> = previous.items.into_iter().map(|(key, _)| key).collect();
+
+        assert_eq!(first_keys, [&mk_key("A"), &mk_key("C")]);
+        assert_eq!(last_keys, [&mk_key("E")]);
+        assert_eq!(previous_keys, first_keys);
     }
 
     #[test]

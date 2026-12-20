@@ -137,13 +137,13 @@ impl KeyboardHandler for WhichKey {
             return;
         };
 
-        let action = {
-            let map = self.current_bind_map();
-            map.map.get(&key).map(|b| match &b.bind {
+        let action = self
+            .current_bind_map()
+            .get_for_keypress(&key)
+            .map(|bind| match &bind.bind {
                 BindKind::Action(actions) => Some(actions.clone()),
                 BindKind::Group(_) => None,
-            })
-        };
+            });
 
         match action {
             Some(Some(actions)) => {
