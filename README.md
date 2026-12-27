@@ -226,6 +226,24 @@ You can also reload the configuration manually without opening the panel.
 which-key-wayland reload
 ```
 
+### Panel Borders and Shadows
+
+The panel's layer name (namespace) is `wk_layer`. Use this name in your compositor's layer rules to add a border or
+shadow where those effects are supported.
+
+In Niri 25.02 or newer, add this rule to `~/.config/niri/config.kdl` to give the panel a shadow.
+
+```kdl
+layer-rule {
+  match namespace="^wk_layer$"
+  shadow {
+    on
+  }
+}
+```
+
+See [Niri's layer shadow settings](https://niri-wm.github.io/niri/Configuration:-Layer-Rules.html#shadow).
+
 ## Development
 
 ### Build Requirements
