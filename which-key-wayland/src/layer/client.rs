@@ -41,6 +41,8 @@ use crate::{
     layer::{render::WkRender, text::WkText, unit::Size},
 };
 
+const CONFIG_WATCH_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppState {
     Showing,
@@ -88,8 +90,11 @@ pub struct WhichKey {
     pub state: AppState,
     pub first_configure: bool,
     pub timeout: Duration,
+
     pub config: Rc<Config>,
     pub config_reloader: Option<ConfigReloader>,
+    pub config_path: Option<PathBuf>,
+
     pub wk_text: WkText,
     pub next_cursor: Option<usize>,
     pub prev_cursor: Option<usize>,
@@ -141,8 +146,13 @@ impl WhichKey {
                 state: AppState::Hidden,
                 first_configure: true,
                 timeout: Duration::from_millis(config.timeout as u64),
+
                 config: Rc::new(config),
-                config_reloader: config_path.map(ConfigReloader::init),
+                config_reloader: config_path
+                    .as_deref()
+                    .and_then(|p| ConfigReloader::init(p, log::Level::Error)),
+                config_path,
+
                 wk_text,
                 next_cursor: None,
                 prev_cursor: None,
@@ -186,13 +196,6 @@ impl WhichKey {
     fn show_overlay_with_key(&mut self, qh: &QueueHandle<Self>, key: Option<Key>) {
         if self.layer.is_some() {
             self.hide_overlay();
-        }
-
-        if let Some(cr @ ConfigReloader::Mtime { .. }) = &mut self.config_reloader
-            && cr.has_changed_by_mtime()
-        {
-            log::debug!("check mtime -> config changed");
-            self.reload_config();
         }
 
         self.key_path.clear();
@@ -247,8 +250,20 @@ impl WhichKey {
     }
 
     pub fn run(&mut self, event_queue: &mut EventQueue<Self>) {
+        let mut next_watch_retry = (self.config_path.is_some() && self.config_reloader.is_none())
+            .then(|| Instant::now() + CONFIG_WATCH_RETRY_INTERVAL);
+
         loop {
             event_queue.dispatch_pending(self).unwrap();
+
+            if next_watch_retry.is_some_and(|at| Instant::now() >= at) {
+                next_watch_retry = self.ensure_config_watch(log::Level::Debug);
+                if self.config_reloader.is_some()
+                    && self.config_path.as_ref().is_some_and(|p| p.is_file())
+                {
+                    self.reload_config();
+                }
+            }
 
             while let Ok(cmd) = self.dbus_rx.try_recv() {
                 match cmd {
@@ -266,10 +281,7 @@ impl WhichKey {
                     }
                     ipc::DBusCommand::Reload => {
                         log::debug!("DBus::Reload");
-                        if let Some(cr @ ConfigReloader::Mtime { .. }) = &mut self.config_reloader {
-                            let mtime = cr.try_read_mtime();
-                            cr.sync_mtime(mtime);
-                        }
+                        next_watch_retry = self.ensure_config_watch(log::Level::Error);
                         self.reload_config();
                     }
                 }
@@ -291,12 +303,16 @@ impl WhichKey {
                 AppState::Hidden => {}
             }
 
-            let poll_dur = match (self.state, self.last_key_time) {
+            let poll_duration = match (self.state, self.last_key_time) {
                 (AppState::Showing, Some(last)) if self.timeout > Duration::ZERO => {
                     self.timeout.checked_sub(last.elapsed())
                 }
                 _ => None,
             };
+
+            let retry_duration =
+                next_watch_retry.map(|at| at.saturating_duration_since(Instant::now()));
+            let poll_duration = poll_duration.into_iter().chain(retry_duration).min();
 
             event_queue.flush().unwrap();
             if let Some(guard) = event_queue.prepare_read() {
@@ -312,17 +328,14 @@ impl WhichKey {
                         ),
                         rustix::event::PollFd::new(&wake_borrowed, rustix::event::PollFlags::IN),
                     ];
-                    let inotify_fd = self
-                        .config_reloader
-                        .as_ref()
-                        .and_then(ConfigReloader::inotify_fd);
+                    let inotify_fd = self.config_reloader.as_ref().map(|cr| cr.inotify_fd());
                     if let Some(fd) = &inotify_fd {
                         fds.push(rustix::event::PollFd::new(
                             fd,
                             rustix::event::PollFlags::IN | rustix::event::PollFlags::ERR,
                         ));
                     }
-                    let ts = poll_dur.and_then(|d| rustix::event::Timespec::try_from(d).ok());
+                    let ts = poll_duration.and_then(|d| rustix::event::Timespec::try_from(d).ok());
                     let _ = rustix::event::poll(&mut fds, ts.as_ref());
                     dbus_woken = fds[1].revents().contains(rustix::event::PollFlags::IN);
                     inotify_woken = fds.get(2).is_some_and(|fd| {
@@ -339,28 +352,37 @@ impl WhichKey {
                     let _ = rustix::io::read(&self.wake_fd, &mut buf);
                 }
 
-                if inotify_woken
-                    && self
-                        .config_reloader
-                        .as_mut()
-                        .is_some_and(ConfigReloader::consume_inotify_events)
-                {
-                    log::debug!("inotify -> config changed");
-                    self.reload_config();
+                if inotify_woken && let Some(reloader) = self.config_reloader.as_mut() {
+                    let changed = reloader.consume_inotify_events();
+                    if !reloader.is_watching() {
+                        self.config_reloader = None;
+                        next_watch_retry = self.config_path.as_ref().map(|_| Instant::now());
+                    } else if changed {
+                        log::debug!("inotify -> config changed");
+                        self.reload_config();
+                    }
                 }
             }
         }
     }
 
+    fn ensure_config_watch(&mut self, failure_level: log::Level) -> Option<Instant> {
+        if self.config_reloader.is_some() {
+            return None;
+        }
+
+        let path = self.config_path.as_deref()?;
+        self.config_reloader = ConfigReloader::init(path, failure_level);
+        self.config_reloader
+            .is_none()
+            .then(|| Instant::now() + CONFIG_WATCH_RETRY_INTERVAL)
+    }
+
     fn reload_config(&mut self) {
-        let Some(path) = self
-            .config_reloader
-            .as_ref()
-            .map(|reloader| reloader.path().to_path_buf())
-        else {
+        let Some(path) = self.config_path.as_ref() else {
             return;
         };
-        let new_config = Config::load(&path);
+        let new_config = Config::load(path);
         self.timeout = Duration::from_millis(new_config.timeout as u64);
         self.wk_text
             .set_metrics(new_config.font.size, new_config.font.line_height);

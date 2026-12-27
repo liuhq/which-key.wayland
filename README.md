@@ -1,16 +1,16 @@
 # which-key.wayland
 
-A key-hint panel for Wayland, inspired by the Neovim plugin [which-key.nvim](https://github.com/folke/which-key.nvim)
-and the [Helix](https://helix-editor.com/) editor style.
+A keyboard shortcut panel for Wayland. Open it to see your shortcuts, then press a key to launch an app, run a command,
+or open a group of shortcuts.
 
-`which-key.wayland` displays a key-hint overlay on Wayland compositors that support the `wlr_layer_shell` protocol,
-allowing you to navigate and execute commands via key sequences.
+The panel works on Wayland desktops with layer-shell support. It takes inspiration from
+[which-key.nvim](https://github.com/folke/which-key.nvim) and [Helix](https://helix-editor.com/).
 
 ## Installation
 
-### Archlinux (AUR)
+### Arch Linux (AUR)
 
-AUR package: [which-key-wayland](https://aur.archlinux.org/packages/which-key-wayland)
+Install [which-key-wayland](https://aur.archlinux.org/packages/which-key-wayland) from the AUR using `paru`.
 
 ```sh
 paru -S which-key-wayland
@@ -18,17 +18,17 @@ paru -S which-key-wayland
 
 ### Nix Flake
 
-#### :snowflake: Quick Try
+#### Try with Nix :snowflake:
 
-If you have Nix installed or are using NixOS, you can view the CLI help:
+Open the panel without a separate installation.
 
 ```sh
-nix run github:liuhq/which-key.wayland
+nix run github:liuhq/which-key.wayland -- show
 ```
 
 #### NixOS Installation
 
-Add it to your `flake.nix`:
+Add the package to your `flake.nix`. Replace `my-host` with your NixOS configuration name.
 
 ```nix
 {
@@ -36,8 +36,8 @@ Add it to your `flake.nix`:
     which-key-wayland.url = "github:liuhq/which-key.wayland";
   };
 
-  outputs = { self, nixpkgs, which-key-wayland, ... }@inputs: {
-    nixosConfigurations.<your-host> = nixpkgs.lib.nixosSystem {
+  outputs = { nixpkgs, which-key-wayland, ... }: {
+    nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
       modules = [
         ({ ... }: {
           environment.systemPackages = [
@@ -52,145 +52,119 @@ Add it to your `flake.nix`:
 
 ### Cargo
 
-Requirements:
-
-- `libxkbcommon`, `wayland` (runtime and build dependencies)
-- `pkg-config` (build tool)
-
-```sh
-cargo install which-key-wayland
-```
-
-### Build from Source
-
-Build requirements:
-
-- Rust toolchain (`rustc`, `cargo`)
-- `libxkbcommon`, `wayland` (runtime and build dependencies)
-- `pkg-config` (build tool)
-
-```sh
-# clone
-git clone https://github.com/liuhq/which-key.wayland.git
-cd which-key.wayland
-# build
-cargo build --release
-# view CLI help
-./target/release/which-key-wayland
-```
+See [Install with Cargo](#install-with-cargo) or [Build from Source](#build-from-source).
 
 ## Usage
 
-The program runs as a background daemon, communicating over the D-Bus session bus.
+Run `which-key-wayland show` to open the panel. The first run starts the app. Run `show` again to close the panel. To
+choose which shortcuts appear, see [Configuration](#configuration).
 
 ```sh
-which-key-wayland         # display CLI help
-which-key-wayland show    # start and show the panel, or toggle it if the daemon is running
-which-key-wayland show a  # start and show the `a` group, or toggle it if the daemon is running
-which-key-wayland reload  # force reload the configuration file
-which-key-wayland quit    # quit the daemon
+which-key-wayland show     # open or close the panel
+which-key-wayland show a   # open the group assigned to a, or close the panel
+which-key-wayland reload   # reload the configuration
+which-key-wayland quit     # stop the app
+which-key-wayland --help   # list commands and options
 ```
 
-It is recommended to bind a hotkey to `which-key-wayland show` in your window manager/compositor. Both `show` and
-`show <key>` automatically start the daemon if needed and open the panel.
+To open a group directly, run `which-key-wayland show <key>` with the key from your configuration, such as `Ctrl+a`.
+For other keys, the panel shows the full list.
 
-When the daemon is already running, invoking `which-key-wayland show` or `which-key-wayland show <key>` toggles the
-panel: a visible panel is hidden, and a hidden panel is shown.
+### Open the Panel with a Shortcut
 
-`show <key>` accepts the same key syntax as the `bind` section, including combinations such as `Ctrl+a`. If the key is
-not a first-level group, or does not exist in the current configuration, the panel falls back to the full bind list.
+Set a keyboard shortcut that runs `which-key-wayland show`.
 
-Examples:
+#### Niri
 
-**Niri** (`$XDG_CONFIG_HOME/niri/config.kdl`):
+Add this shortcut inside the `binds` section of your Niri configuration, usually at `~/.config/niri/config.kdl`.
 
 ```kdl
-binds {
-    Mod+Space { spawn "which-key-wayland" "show"; }
-}
+Mod+Space { spawn "which-key-wayland" "show"; }
 ```
 
-**Hyprland** (`$XDG_CONFIG_HOME/hypr/hyprland.conf`):
+#### Hyprland
+
+Add this to your Hyprland configuration, usually at `~/.config/hypr/hyprland.conf`.
 
 ```text
 bind = $mainMod, Space, exec, which-key-wayland show
 ```
 
+### Built-in Navigation
+
+The panel reserves these keys for navigation and shows them at the bottom.
+
+| Key      | What it does               |
+|----------|----------------------------|
+| `Esc`    | Go back or close the panel |
+| `Ctrl+u` | Go to the previous page    |
+| `Ctrl+d` | Go to the next page        |
+
 ## Configuration
 
-Configuration file uses the [KDL](https://kdl.dev/) format.
+Start with the [example configuration](./examples/config.kdl). Save a copy as `~/.config/which-key-wayland/config.kdl`
+and edit the shortcuts, commands, or appearance settings. The file uses the [KDL](https://kdl.dev/) format.
 
-### Priority
+### Choose a Different Configuration File
 
-Configuration files are read in the following order of priority:
+If you set `XDG_CONFIG_HOME`, save the file as `$XDG_CONFIG_HOME/which-key-wayland/config.kdl`. To use any other file,
+set `WKW_CONFIG_FILE` to its path before starting the app. That setting takes priority.
 
-1. Path specified by the `$WKW_CONFIG_FILE` environment variable
-2. `$XDG_CONFIG_HOME/which-key-wayland/config.kdl`
-3. `$HOME/.config/which-key-wayland/config.kdl` (fallback when `XDG_CONFIG_HOME` is not set)
-4. If none of the above exist or parsing fails, defaults are used
-
-### Configuration Example (and default values)
-
-See [`examples/config.kdl`](./examples/config.kdl).
+The app uses its default settings if it cannot load the selected file.
 
 ### Configuration Options
 
 #### `timeout`
 
-Time (in milliseconds) before the panel auto-hides when idle. Set to `0` to never auto-hide.
-
-| Field     | Type    | Default | Description          |
-|-----------|---------|---------|----------------------|
-| `timeout` | integer | `2000`  | ms, `0` to disable   |
+Set how many milliseconds the panel waits after the last key press before hiding. The default is `2000` (two seconds).
+Use `0` to turn off automatic hiding while idle.
 
 #### `font` Block
 
-| Field         | Type  | Default | Description  |
-|---------------|-------|---------|--------------|
-| `size`        | float | `16.0`  | font size    |
-| `line-height` | float | `20.0`  | line height  |
+Write font settings with a decimal point, such as `16.0`.
+
+| Setting       | Default | What it changes |
+|---------------|---------|-----------------|
+| `size`        | `16.0`  | Text size       |
+| `line-height` | `20.0`  | Line height     |
 
 #### `color` Block
 
-Color values support three hex formats: `"#RGB"`, `"#RRGGBB"`, `"#RRGGBBAA"` (`#`
-optional). The last two digits represent transparency (alpha); omitted means fully opaque.
+Use a hex color such as `"#D8DEE9"`. The short form `"#RGB"` also works. In `"#RRGGBBAA"`, the last two digits set
+transparency. Colors are fully opaque by default, and the `#` is optional.
 
-| Field          | Type   | Default     | Description                |
-|----------------|--------|-------------|----------------------------|
-| `fg-key`       | string | `"#D8DEE9"` | key text color             |
-| `fg-separator` | string | `"#4C566A"` | separator color            |
-| `fg-action`    | string | `"#88C0D0"` | `Action` description color |
-| `fg-group`     | string | `"#5E81AC"` | `Group` description color  |
-| `bg`           | string | `"#2E3440"` | background color           |
+| Setting        | Default     | What it changes          |
+|----------------|-------------|--------------------------|
+| `fg-key`       | `"#D8DEE9"` | Key labels               |
+| `fg-separator` | `"#4C566A"` | Separators               |
+| `fg-action`    | `"#88C0D0"` | Command descriptions     |
+| `fg-group`     | `"#5E81AC"` | Group descriptions       |
+| `bg`           | `"#2E3440"` | Panel background         |
 
 #### `layout` Block
 
-| Field       | Type    | Default | Description                                                                   |
-|-------------|---------|---------|-------------------------------------------------------------------------------|
-| `width`     | integer | `500`   | panel width (pixels)                                                          |
-| `max-items` | integer | `10`    | maximum items per page                                                        |
-| `padding`   | integer | `4`     | padding (pixels)                                                              |
-| `radius`    | integer | `0`     | corner radius (pixels)                                                        |
-| `anchor`    | integer | `2`     | screen anchor: `1` top-right, `2` bottom-right, `3` bottom-left, `4` top-left |
+Use whole numbers for these settings.
+
+| Setting     | Default | What it changes                                                                |
+|-------------|---------|--------------------------------------------------------------------------------|
+| `width`     | `500`   | Panel width in pixels                                                          |
+| `max-items` | `10`    | Maximum shortcuts per page                                                     |
+| `padding`   | `4`     | Space inside the panel in pixels                                               |
+| `radius`    | `0`     | How much the corners are rounded, in pixels                                    |
+| `anchor`    | `2`     | Screen corner (`1` top right, `2` bottom right, `3` bottom left, `4` top left) |
 
 ##### `margin` Sub-block
 
-| Field    | Type    | Default | Description    |
-|----------|---------|---------|----------------|
-| `top`    | integer | `0`     | top margin     |
-| `right`  | integer | `0`     | right margin   |
-| `bottom` | integer | `0`     | bottom margin  |
-| `left`   | integer | `0`     | left margin    |
+Set the space around the panel in pixels. `top`, `right`, `bottom`, and `left` each default to `0`.
 
 #### `bind` Block
 
-Key binding configuration. Supports single keys (`a`, `F1`, `Delete`, etc.) and key combinations
-(`Ctrl+C`, `Super+a`, etc.).
+Use `bind` to choose what each key does when the panel is open. You can use single keys like `a`, `F1`, and `Delete`,
+or combinations like `Ctrl+c` and `Super+a`.
 
 > [!NOTE]
-> Keybindings are **case-sensitive**: pressing the `a` key matches `a` in the config, not `A`. For printable
-> single-character keys, the `Shift` modifier is implicit — `Ctrl+c` in the config matches pressing the `c` key while
-> holding `Ctrl`.
+> Letter case matters. Write `a` for the A key by itself and `A` for Shift+A. Use `Ctrl+c` for Ctrl and C, and `Ctrl+C`
+> for Ctrl+Shift+C.
 
 ##### Supported Modifiers
 
@@ -201,21 +175,19 @@ Key binding configuration. Supports single keys (`a`, `F1`, `Delete`, etc.) and 
 | `Ctrl`   | Ctrl key                          |
 | `Alt`    | Alt key                           |
 
-##### Binding Types
+##### Commands and Groups
 
-- **Action binding:** Define actions directly inside the key block; executed when pressed. Multiple actions within the
-  same key block are executed in order as written.
-- **Group binding:** Key block contains child key bindings instead of actions (if actions are present, actions binding
-  is ignored). Pressing the key enters a sub-binding page. The group description is automatically prefixed with `+` to
-  indicate it is a group.
+- Put commands inside a key's block to run them in the order listed.
+- Put more keys inside a key's block to make a group. The panel shows a `+` before the group name. Put the group's
+  commands on the keys inside that group.
 
 ##### Hiding Bindings
 
-Set `hide=#true` on an action or group to hide its entry and skip the binding when matching key presses in the panel.
-Bindings are visible and respond to their keys when `hide` is omitted or set to `#false`.
+Set `hide=#true` to hide a shortcut and disable it in the panel. To show and enable the shortcut, leave `hide` out or
+set it to `#false`.
 
-When the panel is closed, use `which-key-wayland show <key>` to open a hidden first-level group directly. Each child
-binding uses its own `hide` setting.
+When the panel is closed, `which-key-wayland show <key>` can open a hidden group from the main list. Shortcuts inside
+that group follow their own `hide` settings.
 
 ```kdl
 bind {
@@ -229,18 +201,16 @@ With this configuration, `which-key-wayland show a` opens the Apps group, where 
 
 ##### Action Types
 
-| Action                                     | Description                                                            |
-|--------------------------------------------|------------------------------------------------------------------------|
-| `spawn "program" "arg1" "arg2" ...`        | Launch a program as a transient user service via `systemd-run --user`. |
-| `spawn-direct "program" "arg1" "arg2" ...` | Launch a program directly as a child process.                          |
-| `sh "shell command"`                       | Execute a command through a shell.                                     |
+| Action                                     | What it does                          |
+|--------------------------------------------|---------------------------------------|
+| `spawn "program" "arg1" "arg2" ...`        | Start a program through systemd.      |
+| `spawn-direct "program" "arg1" "arg2" ...` | Start a program directly.             |
+| `sh "shell command"`                       | Run a shell command.                  |
 
-`spawn` requires `systemd-run` from systemd 254 or newer and a running systemd user manager.
-Applications launched by `spawn` use the user manager's environment.
+`spawn` needs systemd 254 or newer and a running systemd user manager. Programs started this way use your systemd user
+environment.
 
-The `sh` action runs the command with the selected shell's `-c` option. Set the optional `shell` string property to an
-executable name on `PATH` or a path to the executable. If you omit `shell`, the action uses `sh`. A non-string value
-also falls back to `sh`.
+Shell commands use `sh` by default. To choose another shell, set `shell` to its name or full path.
 
 ```kdl
 sh shell="bash" "foot --hold niri msg layers"
@@ -248,45 +218,86 @@ sh shell="bash" "foot --hold niri msg layers"
 
 ### Hot Reload
 
-The daemon watches the configuration file's directory with inotify and immediately reloads completed writes and atomic
-file replacements. If inotify cannot be initialized, it falls back to checking the file's mtime before showing the
-panel.
+The configuration reloads automatically when you save the file.
 
-You can also force a reload of the configuration without showing the panel:
+You can also reload the configuration manually without opening the panel.
 
 ```sh
 which-key-wayland reload
 ```
 
-This sends a `Reload` command over D-Bus to the running daemon.
+### Panel Borders and Shadows
 
-## Built-in Navigation
+The panel's layer name (namespace) is `wk_layer`. Use this name in your compositor's layer rules to add a border or
+shadow where those effects are supported.
 
-The following navigation hints are always shown at the bottom of the panel:
+In Niri 25.02 or newer, add this rule to `~/.config/niri/config.kdl` to give the panel a shadow.
 
-| Key      | Function              |
-|----------|-----------------------|
-| `Esc`    | go back / close panel |
-| `Ctrl+u` | page up               |
-| `Ctrl+d` | page down             |
+```kdl
+layer-rule {
+  match namespace="^wk_layer$"
+  shadow {
+    on
+  }
+}
+```
 
-> [!WARNING]
-> `Esc`, `Ctrl+u`, `Ctrl+d` are currently hardcoded and cannot be changed via the configuration file. The config file's
-> bind section skips binding these three keys.
+See [Niri's layer shadow settings](https://niri-wm.github.io/niri/Configuration:-Layer-Rules.html#shadow).
 
-## D-Bus Interface
+## Development
 
-The program communicates over the D-Bus session bus:
+### Build Requirements
 
+Install a stable Rust toolchain (`rustc` and `cargo`), `pkg-config`, and the Wayland and libxkbcommon development
+packages. On Ubuntu, the library packages are `libwayland-dev` and `libxkbcommon-dev`.
+
+With Nix, run `nix develop` from the checkout to enter the project's development shell.
+
+### Install with Cargo
+
+With the build requirements installed, run this command.
+
+```sh
+cargo install which-key-wayland
+```
+
+### Build from Source
+
+Clone the repository and build a release binary using the checked-in `Cargo.lock`.
+
+```sh
+git clone https://github.com/liuhq/which-key.wayland.git
+cd which-key.wayland
+cargo build --release --locked
+./target/release/which-key-wayland --help
+```
+
+### Run the Checks
+
+Run the tests, Clippy, and formatting checks from the repository root.
+
+```sh
+cargo test --workspace --all-targets --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo fmt --all -- --check
+```
+
+Run `rumdl check` to check the Markdown files.
+
+### D-Bus Interface
+
+The app exposes these methods on the D-Bus session bus.
+
+- **Bus name:** `com.hrtius.WhichKey`
 - **Interface name:** `com.hrtius.WhichKey`
 - **Object path:** `/com/hrtius/WhichKey`
 
-| Method    | Description                                        |
-|-----------|----------------------------------------------------|
-| `Show`    | toggle panel visibility                            |
-| `ShowKey` | toggle the panel with a first-level group selected |
-| `Reload`  | reload configuration                               |
-| `Quit`    | quit the daemon                                    |
+| Method    | Arguments      | Description                                         |
+|-----------|----------------|-----------------------------------------------------|
+| `Show`    | None           | Toggle panel visibility.                            |
+| `ShowKey` | `key` (string) | Toggle the panel with a first-level group selected. |
+| `Reload`  | None           | Reload the configuration.                           |
+| `Quit`    | None           | Stop the daemon.                                    |
 
 ## License
 

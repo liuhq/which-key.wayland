@@ -4,44 +4,37 @@ use std::{
         fd::{AsFd, BorrowedFd},
         unix::ffi::OsStrExt,
     },
-    path::{Path, PathBuf},
-    time::SystemTime,
+    path::Path,
 };
 
 use rustix::fs::inotify;
 
-pub enum ConfigReloader {
-    Mtime {
-        path: PathBuf,
-        last_mtime: Option<SystemTime>,
-    },
-    Inotify {
-        path: PathBuf,
-        file_name: Vec<u8>,
-        inotify_fd: rustix::fd::OwnedFd,
-        wd: i32,
-        buffer: Vec<MaybeUninit<u8>>,
-    },
+pub struct ConfigReloader {
+    file_name: Vec<u8>,
+    inotify_fd: rustix::fd::OwnedFd,
+    wd: Option<i32>,
+    buffer: Vec<MaybeUninit<u8>>,
 }
 
 impl ConfigReloader {
-    pub fn init(path: PathBuf) -> Self {
-        match Self::try_init_inotify(path.clone()) {
+    pub fn init(path: &Path, failure_level: log::Level) -> Option<Self> {
+        match Self::try_init_inotify(path) {
             Ok(reloader) => {
                 log::debug!("using inotify to watch config: {}", path.display());
-                reloader
+                Some(reloader)
             }
             Err(e) => {
-                log::warn!(
-                    "failed to initialize inotify for {} ({e}); falling back to mtime checks",
+                log::log!(
+                    failure_level,
+                    "failed to initialize inotify for {} ({e})",
                     path.display()
                 );
-                Self::init_mtime(path)
+                None
             }
         }
     }
 
-    fn try_init_inotify(path: PathBuf) -> anyhow::Result<Self> {
+    fn try_init_inotify(path: &Path) -> anyhow::Result<Self> {
         let file_name = path
             .file_name()
             .ok_or_else(|| anyhow::anyhow!("config path has no file name"))?
@@ -56,48 +49,38 @@ impl ConfigReloader {
         let wd = inotify::add_watch(
             &inotify_fd,
             parent,
-            inotify::WatchFlags::CLOSE_WRITE | inotify::WatchFlags::MOVED_TO,
+            inotify::WatchFlags::CLOSE_WRITE
+                | inotify::WatchFlags::MOVED_TO
+                | inotify::WatchFlags::MOVE_SELF
+                | inotify::WatchFlags::ONLYDIR,
         )?;
 
-        Ok(Self::Inotify {
-            path,
+        Ok(Self {
             file_name,
             inotify_fd,
-            wd,
+            wd: Some(wd),
             buffer: vec![MaybeUninit::uninit(); 4096],
         })
     }
 
-    pub fn init_mtime(path: PathBuf) -> Self {
-        let last_mtime = std::fs::metadata(&path)
-            .ok()
-            .and_then(|m| m.modified().ok());
-        ConfigReloader::Mtime { path, last_mtime }
+    pub fn inotify_fd(&self) -> BorrowedFd<'_> {
+        self.inotify_fd.as_fd()
     }
 
-    pub fn path(&self) -> &Path {
-        match self {
-            ConfigReloader::Mtime { path, .. } => path,
-            ConfigReloader::Inotify { path, .. } => path,
-        }
-    }
-
-    pub fn inotify_fd(&self) -> Option<BorrowedFd<'_>> {
-        match self {
-            ConfigReloader::Mtime { .. } => None,
-            ConfigReloader::Inotify { inotify_fd, .. } => Some(inotify_fd.as_fd()),
-        }
+    pub fn is_watching(&self) -> bool {
+        self.wd.is_some()
     }
 
     pub fn consume_inotify_events(&mut self) -> bool {
-        let ConfigReloader::Inotify {
+        let Self {
             file_name,
             inotify_fd,
             wd,
             buffer,
             ..
-        } = self
-        else {
+        } = self;
+
+        let Some(wd_inner) = *wd else {
             return false;
         };
 
@@ -106,207 +89,147 @@ impl ConfigReloader {
         loop {
             match reader.next() {
                 Ok(event) => {
-                    if event.events().contains(inotify::ReadFlags::QUEUE_OVERFLOW) {
-                        changed = true;
-                        continue;
+                    let flags = event.events();
+                    let watch_lost = event.wd() == wd_inner
+                        && flags.intersects(
+                            inotify::ReadFlags::IGNORED | inotify::ReadFlags::MOVE_SELF,
+                        );
+                    if watch_lost || flags.contains(inotify::ReadFlags::QUEUE_OVERFLOW) {
+                        *wd = None;
+                        break;
                     }
 
-                    let is_config = event.wd() == *wd
+                    let is_config = event.wd() == wd_inner
                         && event
                             .file_name()
                             .is_some_and(|name| name.to_bytes() == file_name);
-                    let is_complete_write = event
-                        .events()
+                    let is_complete_write = flags
                         .intersects(inotify::ReadFlags::CLOSE_WRITE | inotify::ReadFlags::MOVED_TO);
                     changed |= is_config && is_complete_write;
                 }
+                Err(rustix::io::Errno::INTR) => continue,
                 Err(rustix::io::Errno::AGAIN) => break,
                 Err(e) => {
                     log::error!("failed to read inotify events: {e}");
+                    *wd = None;
                     break;
                 }
             }
         }
         changed
     }
-
-    pub fn try_read_mtime(&self) -> Option<SystemTime> {
-        let ConfigReloader::Mtime { path, .. } = self else {
-            return None;
-        };
-
-        std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
-    }
-
-    pub fn sync_mtime(&mut self, mtime: Option<SystemTime>) {
-        let ConfigReloader::Mtime { last_mtime, .. } = self else {
-            return;
-        };
-
-        *last_mtime = mtime;
-    }
-
-    pub fn has_changed_by_mtime(&mut self) -> bool {
-        let mtime = self.try_read_mtime();
-        let ConfigReloader::Mtime { last_mtime, .. } = self else {
-            return false;
-        };
-
-        if mtime.is_some() && mtime != *last_mtime {
-            *last_mtime = mtime;
-            true
-        } else {
-            false
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, thread, time::Duration};
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::{env, fs, path::PathBuf, time::Duration};
 
-    fn unique_dir(label: &str) -> PathBuf {
-        let pid = std::process::id();
-        PathBuf::from(format!("/tmp/which-key-reloader-{label}-{pid}"))
+    struct TestDir {
+        path: PathBuf,
     }
 
-    fn wait_for_change(cr: &mut ConfigReloader) -> bool {
-        for _ in 0..100 {
-            if cr.consume_inotify_events() {
-                return true;
-            }
-            thread::sleep(Duration::from_millis(5));
+    impl TestDir {
+        fn new() -> Self {
+            let path = env::temp_dir().join(format!("which-key-reloader-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&path).unwrap();
+            Self { path }
         }
-        false
     }
 
-    #[test]
-    fn mtime_only_reports_actual_changes() {
-        let dir = unique_dir("mtime-change");
-        let path = dir.join("config.kdl");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
-        fs::write(&path, "timeout 1000").unwrap();
-
-        let mut cr = ConfigReloader::init_mtime(path.clone());
-        assert!(!cr.has_changed_by_mtime());
-        thread::sleep(Duration::from_millis(10));
-        fs::write(&path, "timeout 2000").unwrap();
-        assert!(cr.has_changed_by_mtime());
-        assert!(!cr.has_changed_by_mtime());
-
-        fs::remove_dir_all(&dir).unwrap();
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 
-    #[test]
-    fn mtime_missing_file_does_not_change() {
-        let dir = unique_dir("mtime-missing");
-        let path = dir.join("config.kdl");
-        let _ = fs::remove_dir_all(&dir);
-        let mut cr = ConfigReloader::init_mtime(path);
-        assert!(cr.try_read_mtime().is_none());
-        assert!(!cr.has_changed_by_mtime());
-    }
-
-    #[test]
-    fn mtime_detects_file_created_after_initialization() {
-        let dir = unique_dir("mtime-create");
-        let path = dir.join("config.kdl");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
-        let mut cr = ConfigReloader::init_mtime(path.clone());
-
-        fs::write(&path, "timeout 1000").unwrap();
-
-        assert!(cr.has_changed_by_mtime());
-        assert!(!cr.has_changed_by_mtime());
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn sync_mtime_suppresses_an_already_observed_change() {
-        let dir = unique_dir("mtime-sync");
-        let path = dir.join("config.kdl");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
-        fs::write(&path, "timeout 1000").unwrap();
-        let mut cr = ConfigReloader::init_mtime(path.clone());
-        thread::sleep(Duration::from_millis(10));
-        fs::write(&path, "timeout 2000").unwrap();
-
-        let mtime = cr.try_read_mtime();
-        cr.sync_mtime(mtime);
-
-        assert!(!cr.has_changed_by_mtime());
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn mtime_reloader_has_no_inotify_fd_or_events() {
-        let mut cr = ConfigReloader::init_mtime(PathBuf::from("config.kdl"));
-
-        assert!(cr.inotify_fd().is_none());
-        assert!(!cr.consume_inotify_events());
-        assert_eq!(cr.path(), Path::new("config.kdl"));
-    }
-
-    #[test]
-    fn invalid_watch_falls_back_to_mtime() {
-        let dir = unique_dir("fallback");
-        let _ = fs::remove_dir_all(&dir);
-        let cr = ConfigReloader::init(dir.join("config.kdl"));
-        assert!(matches!(cr, ConfigReloader::Mtime { .. }));
+    fn consume_ready_events(reloader: &mut ConfigReloader) -> bool {
+        let fd = reloader.inotify_fd();
+        let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+        let timeout = Timespec::try_from(Duration::from_secs(1)).unwrap();
+        poll(&mut fds, Some(&timeout)).unwrap();
+        assert!(
+            fds[0].revents().contains(PollFlags::IN),
+            "timed out waiting for an inotify event"
+        );
+        reloader.consume_inotify_events()
     }
 
     #[test]
     fn inotify_detects_direct_write_and_ignores_other_files() {
-        let dir = unique_dir("inotify-write");
-        let path = dir.join("config.kdl");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
+        let dir = TestDir::new();
+        let path = dir.path.join("config.kdl");
         fs::write(&path, "timeout 1000").unwrap();
-        let mut cr = ConfigReloader::try_init_inotify(path.clone()).unwrap();
+        let mut reloader = ConfigReloader::try_init_inotify(&path).unwrap();
 
-        fs::write(dir.join("other.kdl"), "timeout 2000").unwrap();
-        thread::sleep(Duration::from_millis(10));
-        assert!(!cr.consume_inotify_events());
+        fs::write(dir.path.join("other.kdl"), "timeout 2000").unwrap();
+        assert!(!consume_ready_events(&mut reloader));
+        assert!(reloader.is_watching());
 
         fs::write(&path, "timeout 3000").unwrap();
-        assert!(wait_for_change(&mut cr));
-        assert!(!cr.consume_inotify_events());
-
-        fs::remove_dir_all(&dir).unwrap();
+        assert!(consume_ready_events(&mut reloader));
+        assert!(!reloader.consume_inotify_events());
+        assert!(reloader.is_watching());
     }
 
     #[test]
     fn inotify_detects_atomic_replace() {
-        let dir = unique_dir("inotify-rename");
-        let path = dir.join("config.kdl");
-        let temp = dir.join("config.kdl.tmp");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
+        let dir = TestDir::new();
+        let path = dir.path.join("config.kdl");
+        let temp = dir.path.join("config.kdl.tmp");
         fs::write(&path, "timeout 1000").unwrap();
-        let mut cr = ConfigReloader::try_init_inotify(path.clone()).unwrap();
+        let mut reloader = ConfigReloader::try_init_inotify(&path).unwrap();
 
         fs::write(&temp, "timeout 2000").unwrap();
         fs::rename(&temp, &path).unwrap();
-        assert!(wait_for_change(&mut cr));
-
-        fs::remove_dir_all(&dir).unwrap();
+        assert!(consume_ready_events(&mut reloader));
     }
 
     #[test]
-    fn inotify_detects_initial_file_creation() {
-        let dir = unique_dir("inotify-create");
-        let path = dir.join("config.kdl");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
-        let mut cr = ConfigReloader::try_init_inotify(path.clone()).unwrap();
+    fn inotify_detects_config_creation_after_parent_appears() {
+        let dir = TestDir::new();
+        let parent = dir.path.join("settings");
+        let path = parent.join("config.kdl");
+        assert!(ConfigReloader::init(&path, log::Level::Debug).is_none());
 
+        fs::create_dir(&parent).unwrap();
+        let mut reloader = ConfigReloader::init(&path, log::Level::Debug).unwrap();
         fs::write(&path, "timeout 1000").unwrap();
-        assert!(wait_for_change(&mut cr));
+        assert!(consume_ready_events(&mut reloader));
+        assert!(reloader.is_watching());
+    }
 
-        fs::remove_dir_all(&dir).unwrap();
+    #[test]
+    fn inotify_invalidates_watch_when_parent_is_removed() {
+        let dir = TestDir::new();
+        let parent = dir.path.join("settings");
+        let path = parent.join("config.kdl");
+        fs::create_dir(&parent).unwrap();
+        let mut reloader = ConfigReloader::try_init_inotify(&path).unwrap();
+
+        fs::remove_dir(&parent).unwrap();
+        assert!(!consume_ready_events(&mut reloader));
+        assert!(!reloader.is_watching());
+    }
+
+    #[test]
+    fn inotify_can_watch_recreated_parent_after_move() {
+        let dir = TestDir::new();
+        let parent = dir.path.join("settings");
+        let path = parent.join("config.kdl");
+        fs::create_dir(&parent).unwrap();
+        let mut reloader = ConfigReloader::try_init_inotify(&path).unwrap();
+
+        fs::rename(&parent, dir.path.join("old-settings")).unwrap();
+        assert!(!consume_ready_events(&mut reloader));
+        assert!(!reloader.is_watching());
+        drop(reloader);
+
+        fs::create_dir(&parent).unwrap();
+        let mut reloader = ConfigReloader::init(&path, log::Level::Debug).unwrap();
+        fs::write(&path, "timeout 1000").unwrap();
+        assert!(consume_ready_events(&mut reloader));
+        assert!(reloader.is_watching());
     }
 }
